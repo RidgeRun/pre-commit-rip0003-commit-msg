@@ -1,5 +1,10 @@
 [general]
 ignore=B6
+ignore-merge-commits=false
+ignore-fixup-commits=false
+ignore-fixup-amend-commits=false
+ignore-squash-commits=false
+ignore-revert-commits=false
 
 [title-max-length]
 line-length=50

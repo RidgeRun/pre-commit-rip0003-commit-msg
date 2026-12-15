@@ -17,7 +17,7 @@ VALID_REGULAR_MESSAGE = (
     "Avoid unnecessary map copies with rvalues\n\n"
     "Implement overloads that preserve move semantics.\n"
 )
-VALID_MAIN_MESSAGE = (
+VALID_CONVENTIONAL_MESSAGE = (
     "feat: Add map rvalue overloads\n\n"
     "Implement overloads that preserve move semantics.\n"
 )
@@ -29,7 +29,7 @@ VALID_BREAKING_MESSAGE = (
 MAINLINE_BRANCHES = ("main", "develop", "master")
 
 
-class HookIntegrationTests(unittest.TestCase):
+class HookTestCase(unittest.TestCase):
     maxDiff = None
 
     @classmethod
@@ -98,7 +98,9 @@ class HookIntegrationTests(unittest.TestCase):
             install_hook_types=("commit-msg",),
         )
 
-    def make_pre_push_repo(self, *, seed_message: str = "Seed repository") -> Path:
+    def make_pre_push_repo(
+        self, *, seed_message: str | None = "Initialize project"
+    ) -> Path:
         return self.make_configured_consumer_repo(
             hook_ids=("rip0003-mainline-pre-push",),
             install_hook_types=("pre-push",),
@@ -110,7 +112,7 @@ class HookIntegrationTests(unittest.TestCase):
         *,
         hook_ids: tuple[str, ...],
         install_hook_types: tuple[str, ...],
-        seed_message: str = "Seed repository",
+        seed_message: str | None = "Initialize project",
     ) -> Path:
         temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(temp_dir.cleanup)
@@ -121,7 +123,8 @@ class HookIntegrationTests(unittest.TestCase):
 
         (repo / "README.md").write_text("seed\n")
         self.run_cmd(["git", "add", "README.md"], cwd=repo)
-        self.run_cmd(["git", "commit", "-m", seed_message], cwd=repo)
+        if seed_message is not None:
+            self.run_cmd(["git", "commit", "-m", seed_message], cwd=repo)
 
         config_lines = [
             "repos:",
@@ -149,6 +152,7 @@ class HookIntegrationTests(unittest.TestCase):
         content: str = "change\n",
     ) -> None:
         target = repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists():
             current = target.read_text()
             target.write_text(current + content)
@@ -225,14 +229,15 @@ class HookIntegrationTests(unittest.TestCase):
         self,
         repo: Path,
         *,
-        branch: str = "feature",
+        branch: str = "feature/add-map",
         message: str = VALID_REGULAR_MESSAGE,
     ) -> None:
+        self.run_cmd(["git", "checkout", "-b", "develop"], cwd=repo)
         self.run_cmd(["git", "checkout", "-b", branch], cwd=repo)
         self.stage_change(repo, content="feature change\n")
         result = self.git_commit(repo, message)
         self.assertEqual(0, result.returncode, msg=self.combined_output(result))
-        self.run_cmd(["git", "checkout", "main"], cwd=repo)
+        self.run_cmd(["git", "checkout", "develop"], cwd=repo)
 
     def create_branch_commit(
         self,
@@ -276,6 +281,8 @@ class HookIntegrationTests(unittest.TestCase):
         self.assertNotEqual(0, result.returncode)
         self.assertIn(expected_text, self.combined_output(result))
 
+
+class HookIntegrationTests(HookTestCase):
     def test_feature_branch_regular_commit_passes(self):
         repo = self.make_consumer_repo()
         self.run_cmd(["git", "checkout", "-b", "feature"], cwd=repo)
@@ -290,7 +297,7 @@ class HookIntegrationTests(unittest.TestCase):
         self.run_cmd(["git", "checkout", "-b", "feature"], cwd=repo)
         self.stage_change(repo)
 
-        result = self.git_commit(repo, VALID_MAIN_MESSAGE)
+        result = self.git_commit(repo, VALID_CONVENTIONAL_MESSAGE)
 
         self.assert_fails_with(
             result,
@@ -380,38 +387,11 @@ class HookIntegrationTests(unittest.TestCase):
             "Regular commits must not contain 'BREAKING CHANGE: ...'",
         )
 
-    def test_mainline_branch_commit_with_merge_prefix_passes(self):
-        for branch in MAINLINE_BRANCHES:
-            with self.subTest(branch=branch):
-                result = self.commit_on_mainline_branch(branch, VALID_MAIN_MESSAGE)
-                self.assert_passes(result)
-
-    def test_mainline_branch_commit_without_merge_prefix_fails(self):
-        for branch in MAINLINE_BRANCHES:
-            with self.subTest(branch=branch):
-                result = self.commit_on_mainline_branch(
-                    branch,
-                    VALID_REGULAR_MESSAGE,
-                )
-                self.assert_fails_with(
-                    result,
-                    "Merge commits must start with 'feat: ' or 'fix: '",
-                )
-
-    def test_mainline_branch_commit_accepts_valid_breaking_change_footer(self):
-        for branch in MAINLINE_BRANCHES:
-            with self.subTest(branch=branch):
-                result = self.commit_on_mainline_branch(
-                    branch,
-                    VALID_BREAKING_MESSAGE,
-                )
-                self.assert_passes(result)
-
     def test_merge_commit_with_merge_prefix_passes(self):
         repo = self.make_consumer_repo()
         self.create_feature_branch_commit(repo)
 
-        result = self.git_merge(repo, "feature", VALID_MAIN_MESSAGE)
+        result = self.git_merge(repo, "feature/add-map", VALID_CONVENTIONAL_MESSAGE)
 
         self.assert_passes(result)
 
@@ -419,11 +399,11 @@ class HookIntegrationTests(unittest.TestCase):
         repo = self.make_consumer_repo()
         self.create_feature_branch_commit(repo)
 
-        result = self.git_merge(repo, "feature", VALID_REGULAR_MESSAGE)
+        result = self.git_merge(repo, "feature/add-map", VALID_REGULAR_MESSAGE)
 
         self.assert_fails_with(
             result,
-            "Merge commits must start with 'feat: ' or 'fix: '",
+            "Conventional Commit",
         )
 
     def test_merge_commit_rejects_lowercase_title_after_prefix(self):
@@ -432,7 +412,7 @@ class HookIntegrationTests(unittest.TestCase):
 
         result = self.git_merge(
             repo,
-            "feature",
+            "feature/add-map",
             "fix: avoid unnecessary map copies\n\n"
             "Implement overloads that preserve move semantics.\n",
         )
@@ -446,7 +426,7 @@ class HookIntegrationTests(unittest.TestCase):
         repo = self.make_consumer_repo()
         self.create_feature_branch_commit(repo)
 
-        result = self.git_merge(repo, "feature", VALID_BREAKING_MESSAGE)
+        result = self.git_merge(repo, "feature/add-map", VALID_BREAKING_MESSAGE)
 
         self.assert_passes(result)
 
@@ -456,7 +436,7 @@ class HookIntegrationTests(unittest.TestCase):
 
         result = self.git_merge(
             repo,
-            "feature",
+            "feature/add-map",
             "fix: Rename project API with RR namespace\n\n"
             "Append RR prefixes to avoid collisions.\n"
             "BREAKING CHANGE: clients will need to migrate to the newer API naming.\n",
@@ -470,7 +450,7 @@ class HookIntegrationTests(unittest.TestCase):
 
         result = self.git_merge(
             repo,
-            "feature",
+            "feature/add-map",
             "fix: Rename project API with RR namespace\n\n"
             "Append RR prefixes to avoid collisions.\n\n"
             "BREAKING CHANGE clients will need to migrate to the newer API naming.\n",
@@ -490,7 +470,7 @@ class HookIntegrationTests(unittest.TestCase):
         self.assert_passes(result)
         self.run_cmd(["git", "checkout", "feature"], cwd=repo)
 
-        result = self.git_merge(repo, "topic", VALID_MAIN_MESSAGE)
+        result = self.git_merge(repo, "topic", VALID_CONVENTIONAL_MESSAGE)
 
         self.assert_fails_with(
             result,
@@ -555,27 +535,22 @@ class HookIntegrationTests(unittest.TestCase):
     def test_pre_push_accepts_valid_mainline_range(self):
         repo = self.make_pre_push_repo()
         before_push = self.run_cmd(
-            ["git", "rev-parse", "HEAD"],
-            cwd=repo,
+            ["git", "rev-parse", "HEAD"], cwd=repo
         ).stdout.strip()
-
-        self.stage_change(repo)
-        result = self.git_commit(repo, VALID_MAIN_MESSAGE)
-        self.assert_passes(result)
-        after_push = self.run_cmd(
-            ["git", "rev-parse", "HEAD"],
-            cwd=repo,
-        ).stdout.strip()
-
-        result = self.run_pre_push(
-            repo,
-            remote_branch="refs/heads/main",
-            local_branch="refs/heads/main",
-            from_ref=before_push,
-            to_ref=after_push,
+        self.create_feature_branch_commit(repo)
+        self.assert_passes(
+            self.git_merge(repo, "feature/add-map", VALID_CONVENTIONAL_MESSAGE)
         )
-
-        self.assert_passes(result)
+        after_push = self.run_cmd(["git", "rev-parse", "HEAD"], cwd=repo).stdout.strip()
+        self.assert_passes(
+            self.run_pre_push(
+                repo,
+                remote_branch="refs/heads/develop",
+                local_branch="refs/heads/develop",
+                from_ref=before_push,
+                to_ref=after_push,
+            )
+        )
 
     def test_pre_push_rejects_invalid_mainline_commit(self):
         repo = self.make_pre_push_repo()
@@ -601,7 +576,7 @@ class HookIntegrationTests(unittest.TestCase):
 
         self.assert_fails_with(
             result,
-            "Merge commits must start with 'feat: ' or 'fix: '",
+            "Direct commits",
         )
 
     def test_pre_push_checks_every_commit_in_mainline_range(self):
@@ -611,10 +586,11 @@ class HookIntegrationTests(unittest.TestCase):
             cwd=repo,
         ).stdout.strip()
 
-        result = self.git_allow_empty_commit(repo, VALID_MAIN_MESSAGE)
+        result = self.git_allow_empty_commit(repo, VALID_CONVENTIONAL_MESSAGE)
         self.assertEqual(0, result.returncode, msg=self.combined_output(result))
-        result = self.git_allow_empty_commit(repo, VALID_REGULAR_MESSAGE)
-        self.assertEqual(0, result.returncode, msg=self.combined_output(result))
+        self.create_branch_commit(repo, branch="release/1.4.1", start_point="main")
+        self.run_cmd(["git", "checkout", "main"], cwd=repo)
+        self.assert_passes(self.git_merge(repo, "release/1.4.1", "Release 1.4.1\n"))
         after_push = self.run_cmd(
             ["git", "rev-parse", "HEAD"],
             cwd=repo,
@@ -630,48 +606,38 @@ class HookIntegrationTests(unittest.TestCase):
 
         self.assert_fails_with(
             result,
-            "Merge commits must start with 'feat: ' or 'fix: '",
+            "Direct commits",
         )
 
     def test_pre_push_ignores_feature_branch_ancestor_commits_in_no_ff_merge(self):
         repo = self.make_pre_push_repo()
-        before_push = self.run_cmd(
-            ["git", "rev-parse", "HEAD"],
-            cwd=repo,
-        ).stdout.strip()
-
-        self.run_cmd(["git", "checkout", "-b", "feature"], cwd=repo)
-        self.stage_change(repo, content="feature change\n")
-        result = self.git_commit(repo, VALID_REGULAR_MESSAGE)
-        self.assertEqual(0, result.returncode, msg=self.combined_output(result))
-        self.run_cmd(["git", "checkout", "main"], cwd=repo)
-
-        result = self.git_merge(repo, "feature", VALID_MAIN_MESSAGE)
-        self.assertEqual(0, result.returncode, msg=self.combined_output(result))
-        after_push = self.run_cmd(
-            ["git", "rev-parse", "HEAD"],
-            cwd=repo,
-        ).stdout.strip()
-
-        result = self.run_pre_push(
-            repo,
-            remote_branch="refs/heads/main",
-            local_branch="refs/heads/main",
-            from_ref=before_push,
-            to_ref=after_push,
+        self.run_cmd(["git", "checkout", "-b", "develop"], cwd=repo)
+        before = self.run_cmd(["git", "rev-parse", "HEAD"], cwd=repo).stdout.strip()
+        self.create_branch_commit(repo, branch="feature/add-map", start_point="develop")
+        self.run_cmd(["git", "checkout", "develop"], cwd=repo)
+        self.assert_passes(
+            self.git_merge(repo, "feature/add-map", VALID_CONVENTIONAL_MESSAGE)
         )
-
-        self.assert_passes(result)
+        after = self.run_cmd(["git", "rev-parse", "HEAD"], cwd=repo).stdout.strip()
+        self.assert_passes(
+            self.run_pre_push(
+                repo,
+                remote_branch="refs/heads/develop",
+                local_branch="refs/heads/develop",
+                from_ref=before,
+                to_ref=after,
+            )
+        )
 
     def test_pre_push_initial_mainline_push_uses_local_branch_history(self):
-        repo = self.make_pre_push_repo(seed_message=VALID_MAIN_MESSAGE)
-        result = self.git_allow_empty_commit(repo, VALID_MAIN_MESSAGE)
-        self.assertEqual(0, result.returncode, msg=self.combined_output(result))
-
-        result = self.run_pre_push(
-            repo,
-            remote_branch="refs/heads/main",
-            local_branch="refs/heads/main",
+        repo = self.make_pre_push_repo(seed_message="Initialize project")
+        self.create_branch_commit(repo, branch="release/0.1.0", start_point="main")
+        self.run_cmd(["git", "checkout", "main"], cwd=repo)
+        self.assert_passes(self.git_merge(repo, "release/0.1.0", "Release 0.1.0\n"))
+        self.assert_passes(
+            self.run_pre_push(
+                repo,
+                remote_branch="refs/heads/main",
+                local_branch="refs/heads/main",
+            )
         )
-
-        self.assert_passes(result)

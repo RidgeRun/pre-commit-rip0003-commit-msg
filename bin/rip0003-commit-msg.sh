@@ -42,6 +42,7 @@ if [[ ! -d "$extra_path" ]]; then
 fi
 
 exec gitlint \
+  --staged \
   --config "$config_path" \
   --extra-path "$extra_path" \
   --msg-filename "$msg_filename"
