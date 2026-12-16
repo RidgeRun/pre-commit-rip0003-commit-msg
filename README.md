@@ -1,7 +1,7 @@
 # RIP 3 Git Hooks
 
-Use these hooks with `pre-commit` to enforce RIP 3 Commit Messages
-rules used by RidgeRun engineers
+Use these hooks with `pre-commit` to enforce the RIP 3 Commit Message Standard
+used by RidgeRun engineers.
 
 ## 1) Add to your `.pre-commit-config.yaml`
 
@@ -33,5 +33,5 @@ pre-commit run --hook-stage pre-push rip0003-mainline-pre-push \
 ```
 
 The `rip0003-mainline-pre-push` hook validates every new commit in the
-provided push range, but only when the pushed branch is `main`, `master`,
-or `develop`.
+provided push range's first-parent history, but only when the pushed
+branch is `main`, `master`, or `develop`.
